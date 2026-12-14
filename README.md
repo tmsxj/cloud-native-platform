@@ -168,6 +168,7 @@
 ├── 弹性伸缩/                            ← KEDA Cron 定时伸缩
 ├── HiAgent/                             ← HiAgent 私有化部署运维实战
 ├── 工作日志/                            ← 📝 日志(按日期归档) + 待办清单(进度/规划)
+├── 实战排障案例/                         ← 🔥 真实排障复盘：跨网段迁移零改动 / webshell 入侵排查 / SSH 弱算法加固（详见 `实战排障案例/`）
 └── 外网资源同步/                         ← 🌐 US→H1→Harbor 镜像/资料同步（脚本+手册）
 ```
 
@@ -258,6 +259,7 @@ bash restore-monitoring.sh    # 从备份快照恢复，或 kubectl apply -f arg
 | [CICD生态工具速览-理论补充.md](./CI-CD总览/CICD生态工具速览-理论补充.md) | Argo 家族、GitHub Actions 等面试补充 |
 | [K8s-三基石-HPA（水平 Pod 伸缩）-存储-Ingress.md](./K8s基础/K8s-三基石-HPA-存储-Ingress.md) | HPA/PVC/Ingress 实战笔记 + 面试速答 |
 | [外网资源同步/](./外网资源同步/) | US→H1→内网：镜像同步 + 外网文件下载 完整工作流 |
+| [实战排障案例/](./实战排障案例/) | 🔥 真实排障复盘（跨网段迁移零改动 / webshell 入侵排查 / SSH 弱算法加固），按案例编号持续积累 |
 
 ---
 
