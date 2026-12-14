@@ -1,0 +1,84 @@
+# ========================================================================
+# 【可复刻工程包 · 02-集群自举】platform-project.yaml
+# 用途：AppProject 权限收敛——平台层只能从唯一仓库、只能发到白名单命名空间。
+# 执行位置：bootstrap.sh 第 5 步随仓库凭据一起 apply。
+# 前置条件：无。
+# 验证：kubectl -n argocd get appproject platform -o yaml 看 sourceRepos/destinations。
+# ⚠️ 坑：PDB 是跨命名空间清单，新增 ns 时必须同步补 destinations，否则子应用 OutOfSync。
+# ========================================================================
+# AppProject：把平台层的权限收敛到"只能从本仓库、只能发到这几个命名空间"
+# 目的：即使某个 Application 被恶意/误改成别的 repo 或集群，也部署不出去
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: platform
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  description: 平台层组件（GitLab / 监控 / 网关 / Linkerd / 备份 / 运维插件），唯一来源 cluster-bootstrap 仓库
+
+  sourceRepos:
+    - http://gitlab.gitlab.svc.cluster.local/root/cluster-bootstrap.git
+
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: argocd
+    - server: https://kubernetes.default.svc
+      namespace: gitlab
+    - server: https://kubernetes.default.svc
+      namespace: monitoring
+    - server: https://kubernetes.default.svc
+      namespace: envoy-gateway-system
+    - server: https://kubernetes.default.svc
+      namespace: linkerd
+    - server: https://kubernetes.default.svc
+      namespace: linkerd-viz
+    - server: https://kubernetes.default.svc
+      namespace: backup
+    - server: https://kubernetes.default.svc
+      namespace: kube-system
+    - server: https://kubernetes.default.svc
+      namespace: gitlab-runner
+    - server: https://kubernetes.default.svc
+      namespace: default
+    - server: https://kubernetes.default.svc
+      namespace: hpa-demo
+    - server: https://kubernetes.default.svc
+      namespace: argo-rollouts
+    - server: https://kubernetes.default.svc
+      namespace: rollouts-demo
+    - server: https://kubernetes.default.svc
+      namespace: kyverno
+    - server: https://kubernetes.default.svc
+      namespace: sre-evidence
+    # 以下 5 个为 platform-pdb 引入：PDB 是集中在 platform/pdb 管理的跨命名空间清单，
+    # 业务 demo 自身的 workload 仍由 default project 下的 Application 部署。
+    - server: https://kubernetes.default.svc
+      namespace: gitops-demo
+    - server: https://kubernetes.default.svc
+      namespace: kustomize-dev
+    - server: https://kubernetes.default.svc
+      namespace: kustomize-staging
+    - server: https://kubernetes.default.svc
+      namespace: kustomize-prod
+    - server: https://kubernetes.default.svc
+      namespace: linkerd-demo
+
+  # 命名空间内资源不设限（平台组件要建的东西类型太杂，逐类列白名单维护成本高于收益）
+  namespaceResourceWhitelist:
+    - group: '*'
+      kind: '*'
+
+  # 集群级资源严格白名单：网关 GatewayClass、存储类、Rollouts 控制器 RBAC
+  clusterResourceWhitelist:
+    - group: gateway.networking.k8s.io
+      kind: GatewayClass
+    - group: storage.k8s.io
+      kind: StorageClass
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRole
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRoleBinding
+    - group: kyverno.io
+      kind: ClusterPolicy

@@ -1,0 +1,182 @@
+# ========================================================================
+# 【可复刻工程包 · 03-可观测与告警】pdbs.yaml
+# 用途：PDB 三档语义基线——A 保护型（多副本 minAvailable=N-1）/ B 刹车型（单副本 minAvailable:1 故意卡 drain）/ C 明确不加。
+# 执行位置：由 97-pdb 子 Application 从 Git 同步。
+# 前置条件： workload 副本数与 PDB 语义匹配。
+# 验证：kubectl get pdb -A；用 Eviction API（curl POST）实测 429（B 档）/201（A 档）。
+# ⚠️ 坑：kubectl drain --dry-run=server 在此版本不生效；PDB 只挡自愿中断，vmrun stop/断电完全不挡。
+# ========================================================================
+# PodDisruptionBudget 基线
+#
+# 为什么需要这一层：PDB 只约束「自愿中断」（kubectl drain、节点排空、集群升级），
+# 不约束崩溃、OOM、节点宕机。没有 PDB 时 `kubectl drain` 会把一个节点的 Pod 一次性全删，
+# 有 PDB 时 kubelet/eviction API 会逐个删并等 Ready 后再删下一个。
+#
+# 本文件刻意分成两档，因为「给所有负载堆 PDB」是典型的伪保护：
+#
+#   A 保护型（多副本）  minAvailable = N-1
+#     → 维护时始终保证 N-1 个可用；ALLOWED DISRUPTIONS = 1
+#     → 这是 PDB 唯一真正有意义的用法
+#
+#   B 刹车型（单副本但不可中断） minAvailable: 1
+#     → ALLOWED DISRUPTIONS 恒为 0，drain 会直接报错卡住
+#     → 意图是「宁可让维护流程停下来，也不要静默杀掉它」
+#     → 代价：维护前必须人工处理（先扩容或临时删 PDB），见 RUNBOOK §21
+#
+#   C 不加（不在本文件里）
+#     → 单副本 + 可重建/可短中断的边缘组件：metrics-server、nfs-provisioner、
+#       kube-state-metrics、alertmanager、loki、tempo、minio、otel-collector、
+#       feishu-bridge、gitlab-runner、kyverno-*、linkerd-viz/*、sre-evidence/*、各 demo。
+#     → 给它们加 minAvailable:1 会让整台机器永远 drain 不动，加 maxUnavailable:1
+#       又等于什么都没写——两种都是自欺欺人，不如明说不加。
+
+# ============ A 档：多副本，真实保护 ============
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: demo-web
+  namespace: kustomize-prod
+  labels:
+    app.kubernetes.io/part-of: availability-baseline
+spec:
+  # 3 副本保 2：滚动维护时服务容量不降级，drain 会等新 Pod Ready 后再删下一个
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app: kustomize-demo
+      env: prod
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: demo-web
+  namespace: kustomize-staging
+  labels:
+    app.kubernetes.io/part-of: availability-baseline
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: kustomize-demo
+      env: staging
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: demo-web
+  namespace: gitops-demo
+  labels:
+    app.kubernetes.io/part-of: availability-baseline
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app: demo-web
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: nginx-backend
+  namespace: linkerd-demo
+  labels:
+    app.kubernetes.io/part-of: availability-baseline
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: nginx-backend
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: coredns
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/part-of: availability-baseline
+spec:
+  # 集群 DNS 是全部服务的硬依赖。2 副本保 1，保证任何节点维护期间解析不断。
+  minAvailable: 1
+  selector:
+    matchLabels:
+      k8s-app: kube-dns
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: order-api
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: availability-baseline
+spec:
+  # 2026-11-25 由 1 副本扩到 2，此 PDB 随之生效（扩之前它是 B 档语义）
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: order-api
+
+# ============ B 档：单副本，宁可卡住 drain 也不静默中断 ============
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: sealed-secrets-controller
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/part-of: availability-baseline
+  annotations:
+    availability.baseline/tier: "B"
+    availability.baseline/reason: "停机期间新建 Pod 无法解密 SealedSecret，所有新部署会卡在 CreateContainerConfigError"
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      name: sealed-secrets-controller
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: argocd-server
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: availability-baseline
+  annotations:
+    availability.baseline/tier: "B"
+    availability.baseline/reason: "GitOps 的 UI/API 入口，停机期间无法查看同步状态与紧急回滚"
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: argocd-server
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: prometheus-server
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: availability-baseline
+  annotations:
+    availability.baseline/tier: "B"
+    availability.baseline/reason: "PV 是单副本 RWO，重启会留下指标断点；告警求值中断直接影响 on-call"
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: prometheus
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: grafana
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: availability-baseline
+  annotations:
+    availability.baseline/tier: "B"
+    availability.baseline/reason: "SQLite 单文件 + RWO PV，重启窗口内看板全不可用"
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: grafana

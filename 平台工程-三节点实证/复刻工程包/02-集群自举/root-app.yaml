@@ -1,0 +1,30 @@
+# ========================================================================
+# 【可复刻工程包 · 02-集群自举】root-app.yaml
+# 用途：app-of-apps 根应用——它只指向 argocd/apps 目录，由 ArgoCD 自动创建全部子 Application。
+# 执行位置：bootstrap.sh 第 6 步 apply。
+# 前置条件：ArgoCD 本体已安装、仓库 Secret 已建。
+# 验证：kubectl -n argocd get app platform-root 为 Synced/Healthy；子应用数量逐步增加。
+# ⚠️ 坑：automated:{} 不会 selfHeal——删了组件 ArgoCD 只报 OutOfSync，不会自动拉回，必须人工 sync。
+# ========================================================================
+# app-of-apps 根应用：同步 argocd/apps/ 下的全部子 Application
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: platform-root
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: http://gitlab.gitlab.svc.cluster.local/root/cluster-bootstrap.git
+    targetRevision: main
+    path: argocd/apps
+    directory:
+      recurse: false
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated: {}
+    syncOptions:
+    - CreateNamespace=false
+    - ApplyOutOfSyncOnly=true

@@ -1,0 +1,104 @@
+# ========================================================================
+# 【可复刻工程包 · 05-备份容灾】backup-cronjobs.yaml
+# 用途：备份相关 CronJob 清单——etcd 快照（02:00）、Grafana 一致性快照（02:40）、Grafana 看板同步。
+# 执行位置：由 backup 子 Application 从 Git 同步。
+# 前置条件： contend timeZone 字段用 Asia/Shanghai 显式声明（不能依赖节点时区）。
+# 验证：kubectl -n backup get cj；kubectl -n backup get jobs 看最近成功记录。
+# ⚠️ 坑：Grafana 容器无 sqlite3，且 PVC 是 RWX，所以另起 Pod 用 Python sqlite3 Online Backup API 做一致性快照。
+# ========================================================================
+# 由 export_live.py 从线上集群导出，请勿手工编辑非必要字段
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  labels:
+    app: etcd-snapshot
+  name: etcd-snapshot
+  namespace: backup
+spec:
+  concurrencyPolicy: Forbid
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    metadata: {}
+    spec:
+      activeDeadlineSeconds: 900
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app: etcd-snapshot
+        spec:
+          affinity:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+              - labelSelector:
+                  matchExpressions:
+                  - key: component
+                    operator: In
+                    values:
+                    - etcd
+                namespaces:
+                - kube-system
+                topologyKey: kubernetes.io/hostname
+          containers:
+          - command:
+            - /bin/sh
+            - /scripts/backup.sh
+            env:
+            - name: KEEP
+              value: '7'
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  apiVersion: v1
+                  fieldPath: spec.nodeName
+            - name: JOB_NAME
+              valueFrom:
+                fieldRef:
+                  apiVersion: v1
+                  fieldPath: metadata.labels['job-name']
+            image: 192.168.1.61/library/kubectl-tool:1.37.2
+            imagePullPolicy: IfNotPresent
+            name: backup
+            resources:
+              limits:
+                cpu: 500m
+                memory: 256Mi
+              requests:
+                cpu: 20m
+                memory: 32Mi
+            terminationMessagePath: /dev/termination-log
+            terminationMessagePolicy: File
+            volumeMounts:
+            - mountPath: /scripts
+              name: script
+              readOnly: true
+            - mountPath: /snapshots
+              name: snapshots
+          dnsPolicy: ClusterFirst
+          restartPolicy: Never
+          schedulerName: default-scheduler
+          securityContext:
+            runAsGroup: 0
+            runAsUser: 0
+          serviceAccount: etcd-backup
+          serviceAccountName: etcd-backup
+          terminationGracePeriodSeconds: 30
+          tolerations:
+          - effect: NoSchedule
+            key: node-role.kubernetes.io/control-plane
+            operator: Exists
+          volumes:
+          - configMap:
+              defaultMode: 493
+              name: etcd-backup-script
+            name: script
+          - hostPath:
+              path: /var/lib/etcd/snapshots
+              type: DirectoryOrCreate
+            name: snapshots
+      ttlSecondsAfterFinished: 604800
+  schedule: 0 2 * * *
+  startingDeadlineSeconds: 1800
+  successfulJobsHistoryLimit: 3
+  suspend: false
+  timeZone: Asia/Shanghai
